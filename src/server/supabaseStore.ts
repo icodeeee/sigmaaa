@@ -14,28 +14,29 @@ import {
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY &&
-      process.env.SUPABASE_SERVICE_ROLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() &&
+      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
   );
 }
 
 function baseUrl(): string {
-  return (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');
+  return (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
 }
 
 function serviceHeaders(extra?: Record<string, string>): Record<string, string> {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   return {
     apikey: key,
-    Authorization: `Bearer ${key}`,
+    // Opaque sb_secret_* keys are exchanged at the Supabase gateway and must not be sent as Bearer JWTs.
+    ...(!key.startsWith('sb_') ? { Authorization: `Bearer ${key}` } : {}),
     'Content-Type': 'application/json',
     ...extra,
   };
 }
 
 function anonHeaders(token?: string): Record<string, string> {
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+  const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
   return {
     apikey: key,
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
