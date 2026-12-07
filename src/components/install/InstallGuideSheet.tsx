@@ -99,8 +99,7 @@ export function InstallGuideSheet({
       <div className="mt-5 flex gap-2.5 rounded-2xl bg-canvas p-3.5 text-[11.5px] leading-relaxed text-muted dark:bg-elevated">
         <Icon name="bell" size={14} className="mt-0.5 shrink-0" />
         <p>
-          After installing on iPhone, open SIGMA from the Home Screen before
-          enabling notifications. iOS 16.4 or later supports background push for installed Home Screen web apps. Once enabled, alerts can arrive while the app is closed; device settings and connectivity affect delivery.
+          If you opened this inside WhatsApp, Telegram, or another app’s built-in viewer, tap <strong>Open in Safari / Chrome</strong> first — in-app browsers block installation. On iPhone, launch the installed Home Screen icon before enabling notifications (iOS 16.4+).
         </p>
       </div>
     </Sheet>

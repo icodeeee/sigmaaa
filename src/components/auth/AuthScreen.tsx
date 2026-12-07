@@ -1,13 +1,17 @@
 'use client';
 
 import { useState } from 'react';
+import { useInstall } from '@/hooks/useInstall';
 import { useSigma } from '@/hooks/useSigma';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/Button';
 import { Icon, SigmaMark } from '@/components/ui/Icons';
+import { InstallGuideSheet } from '@/components/install/InstallGuideSheet';
 
 export function AuthScreen() {
   const { demoDirectory, login, register, switchDemoUser, toast } = useSigma();
+  const { canPrompt, isInstalled, promptInstall } = useInstall();
+  const [installOpen, setInstallOpen] = useState(false);
 
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
@@ -71,9 +75,29 @@ export function AuthScreen() {
             <SigmaMark size={28} />
             <span className="label-xs pt-0.5">SIGMA</span>
           </div>
-          <span className="rounded-full border border-line bg-surface px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-            Team Accountability
-          </span>
+          <div className="flex items-center gap-2">
+            {!isInstalled && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (canPrompt) {
+                    const outcome = await promptInstall();
+                    if (outcome === 'accepted') toast('SIGMA is installing', 'success');
+                    else if (outcome === 'unavailable') setInstallOpen(true);
+                  } else {
+                    setInstallOpen(true);
+                  }
+                }}
+                className="tap inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1 text-[11px] font-semibold text-canvas dark:bg-accent dark:text-[#101010]"
+              >
+                <Icon name="install" size={13} />
+                Install App
+              </button>
+            )}
+            <span className="hidden rounded-full border border-line bg-surface px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted sm:inline-flex">
+              Team Accountability
+            </span>
+          </div>
         </div>
 
         <div className="mt-8">
@@ -230,6 +254,7 @@ export function AuthScreen() {
         )}
 
       </div>
+      <InstallGuideSheet open={installOpen} onClose={() => setInstallOpen(false)} />
     </div>
   );
 }

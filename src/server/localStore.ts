@@ -8,6 +8,9 @@ let memoryFallback: LocalDatabase | null = null;
 let writeQueue: Promise<unknown> = Promise.resolve();
 
 function candidatePaths(): string[] {
+  if (process.env.VERCEL) {
+    return ['/tmp/sigma-data/db.json'];
+  }
   return [
     path.join(process.cwd(), '.sigma-data', 'db.json'),
     '/tmp/sigma-data/db.json',
@@ -29,6 +32,10 @@ async function ensureDbFile(): Promise<string | null> {
   for (const target of candidatePaths()) {
     try {
       await fs.mkdir(path.dirname(target), { recursive: true });
+      // Verify directory is writable before committing to this path
+      const probe = path.join(path.dirname(target), `.probe-${process.pid}`);
+      await fs.writeFile(probe, '1', 'utf8');
+      await fs.unlink(probe);
       try {
         await fs.access(target);
       } catch {

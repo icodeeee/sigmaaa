@@ -1,0 +1,7 @@
+.git
+.sigma-data
+.next
+node_modules
+.env
+.env*.local
+*.tsbuildinfo
