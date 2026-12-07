@@ -1,0 +1,234 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --canvas: 246 246 243;
+  --surface: 255 255 255;
+  --elevated: 255 255 255;
+  --ink: 18 18 17;
+  --muted: 111 111 103;
+  --line: 226 226 220;
+  --accent: 211 255 65;
+  --high: 190 42 42;
+  --medium: 186 116 12;
+  --outside: #ebebe5;
+  color-scheme: light;
+}
+
+.dark {
+  --canvas: 11 11 12;
+  --surface: 20 20 22;
+  --elevated: 27 27 30;
+  --ink: 244 244 240;
+  --muted: 158 158 150;
+  --line: 42 42 46;
+  --accent: 211 255 65;
+  --high: 248 113 113;
+  --medium: 245 181 82;
+  --outside: #050506;
+  color-scheme: dark;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  height: 100%;
+  background: var(--outside);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  min-height: 100%;
+  background: var(--outside);
+  color: rgb(var(--ink));
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display',
+    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-feature-settings: 'kern' 1, 'liga' 1;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior-y: none;
+}
+
+::selection {
+  background: rgb(var(--accent));
+  color: #101010;
+}
+
+:focus-visible {
+  outline: 2px solid rgb(var(--ink) / 0.65);
+  outline-offset: 3px;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+input,
+textarea {
+  font-size: 16px; /* prevents iOS zoom on focus */
+}
+
+input[type='time']::-webkit-calendar-picker-indicator,
+input[type='date']::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  cursor: pointer;
+}
+
+.dark input[type='time']::-webkit-calendar-picker-indicator,
+.dark input[type='date']::-webkit-calendar-picker-indicator {
+  filter: invert(1);
+  opacity: 0.6;
+}
+
+@layer utilities {
+  .safe-top {
+    padding-top: calc(env(safe-area-inset-top) + 18px);
+  }
+
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .tap {
+    touch-action: manipulation;
+    transition:
+      transform 140ms ease,
+      opacity 140ms ease,
+      background-color 160ms ease,
+      color 160ms ease,
+      border-color 160ms ease;
+  }
+
+  .tap:active {
+    transform: scale(0.97);
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .underline-offset-3 {
+    text-underline-offset: 3px;
+  }
+
+  .app-frame {
+    background: rgb(var(--canvas));
+  }
+
+  .glass {
+    background: rgb(var(--canvas) / 0.86);
+    -webkit-backdrop-filter: blur(20px) saturate(1.1);
+    backdrop-filter: blur(20px) saturate(1.1);
+  }
+
+  .label-xs {
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Native-feeling scroll areas inside sheets */
+.scroll-area {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Short phones (e.g. iPhone SE): keep the first action within reach. */
+@media (max-height: 720px) {
+  .onboarding-hero {
+    margin-top: 2rem !important;
+  }
+
+  .onboarding-title {
+    font-size: 34px !important;
+  }
+
+  .onboarding-lede {
+    margin-top: 0.7rem !important;
+    font-size: 13px;
+  }
+
+  .onboarding-form {
+    margin-top: 0.5rem !important;
+  }
+
+  .onboarding-footer {
+    display: none;
+  }
+
+  .home-header {
+    margin-bottom: 1.25rem !important;
+  }
+
+  .home-progress {
+    margin-bottom: 1.5rem !important;
+  }
+
+  .home-empty {
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+  }
+
+  .home-empty-mark {
+    width: 56px;
+    height: 56px;
+  }
+}
+
+/* Category photographs are decorative; opaque foreground controls retain contrast. */
+.task-visual {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.task-artwork {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-size: auto 145%;
+  background-repeat: no-repeat;
+  background-position: right center;
+  --task-tint: 150 145 125;
+}
+.task-artwork[data-category='call'] { --task-tint: 145 173 82; }
+.task-artwork[data-category='meeting'] { --task-tint: 95 147 193; }
+.task-artwork::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(var(--surface) / .98) 0%, rgb(var(--surface) / .92) 40%, rgb(var(--surface) / .48) 100%),
+    linear-gradient(rgb(var(--task-tint) / .22), rgb(var(--task-tint) / .22));
+}

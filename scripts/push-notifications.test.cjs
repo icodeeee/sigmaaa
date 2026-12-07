@@ -1,0 +1,164 @@
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const Module = require('node:module');
+const ts = require('typescript');
+const vm = require('node:vm');
+const root = path.resolve(__dirname, '..');
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'sigma-push-test-'));
+const cwd = process.cwd();
+process.chdir(sandbox);
+delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+const resolve = Module._resolveFilename;
+Module._resolveFilename = function(request, ...args) { return resolve.call(this, request.startsWith('@/') ? path.join(root, 'src', request.slice(2)) : request, ...args); };
+require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, filename);
+const policy = require('../src/server/pushPolicy.ts');
+const { DEFAULT_SETTINGS, DEFAULT_PERMISSIONS_BY_ROLE } = require('../src/lib/types.ts');
+const { mutateLocalDb, readLocalDb } = require('../src/server/localStore.ts');
+const store = require('../src/server/pushStore.ts');
+const push = require('../src/server/push.ts');
+const service = require('../src/server/service.ts');
+const { verifySessionToken } = require('../src/server/auth.ts');
+after(() => { process.chdir(cwd); fs.rmSync(sandbox, { recursive: true, force: true }); });
+
+function keys() {
+  const curve = crypto.createECDH('prime256v1'); curve.generateKeys();
+  return { p256dh: curve.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') };
+}
+const user = (id, managerId = null) => ({ id, managerId, organizationId:'org', role:'member', teamId:'team', name:id, permissions:DEFAULT_PERMISSIONS_BY_ROLE.member });
+const task = (owner, extra = {}) => ({
+  id:'task',organizationId:'org',title:'Call buyer',createdBy:owner,originalAssignee:owner,assignedBy:owner,currentOwner:owner,chain:[owner],
+  status:'CREATED',date:'2026-12-03',time:'10:00',reminder:true,repeat:'none',completions:{},...extra,
+});
+const context = (extra = {}) => ({
+  users:[user('employee','manager'),user('manager')], tasks:[task('employee')], events:[], notifications:[],
+  devices:[{id:'device',userId:'employee',endpoint:'https://web.push.apple.com/test',keys:keys(),createdAt:'2026-12-03T00:00:00Z'}],
+  preferences:{employee:{...DEFAULT_SETTINGS,quietStart:'22:00',quietEnd:'07:00'}},...extra,
+});
+
+test('timezone-aware reminders, quiet hours, completion and capped follow-ups', () => {
+  assert.equal(policy.zonedDeadline('2026-12-03','10:00','Asia/Kolkata'),Date.parse('2026-12-03T04:30:00Z'));
+  const now=new Date('2026-12-03T04:31:00Z');
+  assert.equal(policy.planPushJobs(context(),now).length,1);
+  assert.equal(policy.planPushJobs(context(),new Date('2026-12-03T04:29:00Z')).length,0);
+  assert.equal(policy.planPushJobs(context({tasks:[task('employee',{status:'COMPLETED'})]}),now).length,0);
+  assert.equal(policy.planPushJobs(context({tasks:[task('employee',{status:'CANCELLED'})]}),now).length,0);
+  assert.equal(policy.planPushJobs(context({preferences:{employee:{...DEFAULT_SETTINGS,taskReminders:false}}}),now).length,0);
+  const quiet=context({tasks:[task('employee',{time:'23:00'})]});
+  assert.equal(policy.planPushJobs(quiet,new Date('2026-12-03T17:31:00Z')).length,0);
+  const first=policy.planPushJobs(context(),now)[0];
+  const follow=policy.planPushJobs(context(),new Date('2026-12-03T05:01:00Z'))[0];
+  const last=policy.planPushJobs(context(),new Date('2026-12-03T05:31:00Z'))[0];
+  assert.notEqual(first.key,follow.key);
+  assert.notEqual(follow.key,last.key);
+  assert.equal(policy.planPushJobs(context(),new Date('2026-12-03T06:31:00Z'))[0].key,last.key);
+  assert.equal(policy.planPushJobs(context(),new Date('2026-12-03T08:31:00Z')).length,0);
+  const recurring=context({tasks:[task('employee',{repeat:'daily'})],events:[{taskId:'task',eventType:'COMPLETED',metadata:{dateKey:'2026-12-03'},createdAt:now.toISOString()}]});
+  assert.equal(policy.planPushJobs(recurring,now).length,0);
+  recurring.events.push({taskId:'task',eventType:'IN_PROGRESS',metadata:{dateKey:'2026-12-03'},createdAt:'2026-12-03T04:31:01Z'});
+  assert.equal(policy.planPushJobs(recurring,new Date('2026-12-03T04:32:00Z')).length,1);
+});
+
+test('notifications preserve hierarchy privacy and discard stale assignment alerts', () => {
+  const now=new Date('2026-12-03T04:31:00Z');
+  const notification={id:'notice',organizationId:'org',userId:'employee',taskId:'task',kind:'comment',title:'Private manager title',body:'private',read:false,createdAt:now.toISOString()};
+  const hidden=task('manager',{createdBy:'employee',originalAssignee:'employee',assignedBy:'employee',chain:['employee','manager']});
+  assert.equal(policy.planPushJobs(context({tasks:[hidden],notifications:[notification]}),now).length,0);
+  assert.equal(policy.planPushJobs(context({tasks:[task('manager')],notifications:[{...notification,kind:'assigned'}]}),now).length,0);
+  const visible=policy.planPushJobs(context({notifications:[{...notification,title:'New task',kind:'assigned'}]}),now);
+  assert(visible.some((job)=>job.key==='inbox:notice'));
+  assert.equal(policy.planPushJobs(context({tasks:[task('employee',{status:'COMPLETED'})],notifications:[{...notification,kind:'assigned'}]}),now).length,0);
+  assert(!policy.planPushJobs(context({notifications:[{...notification,read:true}]}),now).some((job)=>job.key==='inbox:notice'));
+  assert(!policy.planPushJobs(context({notifications:[{...notification,createdAt:'2026-12-01T00:00:00Z'}]}),now).some((job)=>job.key==='inbox:notice'));
+});
+
+test('subscription validation rejects internal hosts, lookalike hosts and invalid keys', () => {
+  for (const endpoint of ['http://web.push.apple.com/test','https://127.0.0.1/test','https://web.push.apple.com.evil.test/test','https://user:pass@web.push.apple.com/test','https://web.push.apple.com:8443/test']) {
+    assert.throws(()=>policy.validatePushDevice(endpoint,keys()));
+  }
+  assert.throws(()=>policy.validatePushDevice('https://fcm.googleapis.com/test',{auth:'bad',p256dh:'bad'}));
+  assert.equal(policy.validatePushDevice('https://web.push.apple.com/test',keys()).endpoint,'https://web.push.apple.com/test');
+});
+
+test('device binding, atomic deduplication, failure retry and expired device cleanup', async () => {
+  const vapid=await import('web-push');
+  const pair=vapid.generateVAPIDKeys();
+  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY=pair.publicKey; process.env.VAPID_PRIVATE_KEY=pair.privateKey; process.env.VAPID_SUBJECT='mailto:notifications@example.test';
+  assert(push.pushConfiguration());
+  const account=await service.registerAccount({name:'Push Admin',email:'admin@push.example',password:'password-test-123',organizationName:'Push Test'});
+  const session=verifySessionToken(account.token);
+  const deviceKeys=keys();
+  const endpoint='https://web.push.apple.com/test-device';
+  await service.savePushSubscription(session,{endpoint,keys:deviceKeys});
+  const now=new Date();
+  await mutateLocalDb((db)=>{
+    db.preferences[session.userId]={...DEFAULT_SETTINGS,quietStart:'00:00',quietEnd:'00:00'};
+    db.notifications.push({id:'push-notice',organizationId:session.organizationId,userId:session.userId,kind:'assigned',title:'New task',body:'Test payload',read:false,createdAt:now.toISOString()});
+  });
+  let sent=0;
+  const sender=async(device,payload,options)=>{
+    const data=JSON.parse(payload); assert.equal(data.userId,session.userId); assert.equal(options.TTL,3600);
+    // Verify real Web Push encryption/VAPID request generation without network delivery.
+    const request=vapid.generateRequestDetails({endpoint:device.endpoint,keys:device.keys},payload,options);
+    assert(request.body.length>0); assert(request.headers.Authorization || request.headers.authorization);
+    sent++;
+  };
+  const result=await push.dispatchPush(session.organizationId,sender);
+  assert.equal(result.sent,1);
+  await Promise.all([push.dispatchPush(session.organizationId,sender),push.dispatchPush(session.organizationId,sender)]);
+  assert.equal(sent,1);
+  const device=(await store.loadPushContext(session.organizationId)).devices[0];
+  const claims=await Promise.all([store.claimPush(device,'concurrent'),store.claimPush(device,'concurrent')]);
+  assert.equal(claims.filter(Boolean).length,1);
+  await mutateLocalDb((db)=>{
+    db.notifications.push({id:'retry-notice',organizationId:session.organizationId,userId:session.userId,kind:'comment',title:'Retry',body:'Retry payload',read:false,createdAt:new Date().toISOString()});
+  });
+  const failed=await push.dispatchPush(session.organizationId,async()=>{throw Object.assign(new Error('temporary'),{statusCode:503});});
+  assert.equal(failed.failed,1);
+  await mutateLocalDb((db)=>{ for(const delivery of Object.values(db.pushDeliveries||{})) if(delivery.status==='failed') delivery.leaseUntil=0; });
+  const retried=await push.dispatchPush(session.organizationId,sender);
+  assert.equal(retried.sent,1);
+  const stranger=await service.registerAccount({name:'Other Admin',email:'other@push.example',password:'password-test-123',organizationName:'Other Push'});
+  await store.removePushDevice(endpoint,stranger.user.id);
+  assert.equal((await store.loadPushContext(session.organizationId)).devices.length,1);
+  await mutateLocalDb((db)=>{db.notifications.push({id:'gone-notice',organizationId:session.organizationId,userId:session.userId,kind:'comment',title:'Expired',body:'Expired',read:false,createdAt:new Date().toISOString()});});
+  const expired=await push.dispatchPush(session.organizationId,async()=>{throw Object.assign(new Error('gone'),{statusCode:410});});
+  assert.equal(expired.expired,1);
+  assert.equal((await store.loadPushContext(session.organizationId)).devices.length,0);
+  // Subscribing as a new account rebinds, rather than duplicates, a browser endpoint.
+  await service.savePushSubscription(session,{endpoint,keys:deviceKeys});
+  await service.savePushSubscription(verifySessionToken(stranger.token),{endpoint,keys:deviceKeys});
+  assert.equal((await readLocalDb()).pushSubscriptions.filter((item)=>item.endpoint===endpoint).length,1);
+  assert.equal((await store.loadPushContext(session.organizationId)).devices.length,0);
+});
+
+test('service worker hides stale-account text and disallows off-site notification links', async () => {
+  const listeners={}; const shown=[];
+  const self={location:{origin:'https://sigma.example.test'},addEventListener:(name,handler)=>{listeners[name]=handler;},registration:{showNotification:async(title,options)=>{shown.push({title,...options});}}};
+  const scope=vm.createContext({self,URL,console,Set,Map,Promise});
+  vm.runInContext(fs.readFileSync(path.join(root,'public/sw.js'),'utf8'),scope);
+  vm.runInContext("pushBinding = async () => 'current-user';",scope);
+  async function deliver(payload) { let completion; listeners.push({data:{json:()=>payload},waitUntil:(promise)=>{completion=promise;}}); await completion; return shown.at(-1); }
+  const stale=await deliver({userId:'old-user',title:'Secret buyer',body:'Private note',url:'/?task=secret'});
+  assert.equal(stale.title,'SIGMA'); assert(!stale.body.includes('Private')); assert.equal(stale.data.url,'/');
+  const current=await deliver({userId:'current-user',title:'Your task',body:'Due now',url:'/?task=visible'});
+  assert.equal(current.title,'Your task'); assert.equal(current.data.url,'/?task=visible');
+  const malicious=await deliver({userId:'current-user',title:'Your task',url:'https://evil.example/'});
+  assert.equal(malicious.data.url,'/');
+});
+
+
+test('scheduler endpoints fail closed without a secret or with the wrong bearer', () => {
+  const { requireCron }=require('../src/server/cronAuth.ts');
+  const saved=process.env.CRON_SECRET;
+  delete process.env.CRON_SECRET;
+  assert.throws(()=>requireCron({headers:new Headers()}),(error)=>error.status===503);
+  process.env.CRON_SECRET='scheduler-test-secret';
+  assert.throws(()=>requireCron({headers:new Headers({authorization:'Bearer wrong'})}),(error)=>error.status===401);
+  assert.doesNotThrow(()=>requireCron({headers:new Headers({authorization:'Bearer scheduler-test-secret'})}));
+  if(saved===undefined)delete process.env.CRON_SECRET;else process.env.CRON_SECRET=saved;
+});

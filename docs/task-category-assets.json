@@ -1,0 +1,21 @@
+{
+  "generator": "Built-in image_gen",
+  "assets": [
+    {
+      "category": "call",
+      "path": "public/task-categories/call.webp",
+      "prompt": "Use case: photorealistic-natural. Asset type: subtle background for a dark business task card, landscape 3:2. Primary request: close-up of a black telephone handset on a minimalist desk, recognizable telephone shape placed on the right half, left half simple empty dark desktop for overlaid task text. Editorial still life photography, charcoal and subdued sage/lime tones, soft side light, low contrast, calm professional mood. No text, no letters, no logos, no people, no UI. The telephone should read clearly even at low opacity."
+    },
+    {
+      "category": "meeting",
+      "path": "public/task-categories/meeting.webp",
+      "prompt": "Use case: photorealistic-natural. Asset type: subtle background for a dark business task card, landscape 3:2. Primary request: modern conference room with a long meeting table and office chairs, recognizable meeting setting in the right half, left half dark simple negative space for overlaid task text. Editorial interior photography, charcoal and subdued cool blue tones, soft window light, low contrast, calm professional mood. No text, no letters, no logos, no people, no UI."
+    },
+    {
+      "category": "general",
+      "path": "public/task-categories/general.webp",
+      "prompt": "Use case: photorealistic-natural. Asset type: subtle background for a dark business task card, landscape 3:2. Primary request: minimalist work desk with a closed notebook and pen on the right half, left half simple dark desktop empty for overlaid task text. Editorial still life photography, charcoal and subdued warm neutral tones, soft side light, low contrast, calm professional mood. No text, no letters, no logos, no people, no UI."
+    }
+  ],
+  "packaging": "960px WebP, quality 78; category tint and opacity applied in CSS."
+}

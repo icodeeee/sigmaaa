@@ -1,0 +1,41 @@
+{
+  "name": "sigma",
+  "version": "2.1.0",
+  "private": true,
+  "description": "SIGMA \u2014 company task management, hierarchy and mobile reminders.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run build",
+    "clean": "rm -rf .next",
+    "test": "node --test scripts/*.test.cjs",
+    "push:keys": "node scripts/generate-push-config.cjs",
+    "readiness": "node scripts/check-production.cjs"
+  },
+  "dependencies": {
+    "next": "^15.5.29",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/react": "^19.0.4",
+    "@types/react-dom": "^19.0.2",
+    "@types/web-push": "^3.6.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": "22.x"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "^8.5.34"
+    }
+  }
+}
