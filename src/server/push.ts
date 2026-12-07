@@ -114,7 +114,8 @@ async function sendFcmNotification(config: FcmConfig, device: PushDevice, job: P
           priority: 'HIGH',
           ttl: '3600s',
           notification: {
-            channel_id: 'sigma_tasks',
+            channel_id: job.channelId || 'sigma_tasks',
+            sound: (job.channelId || 'sigma_tasks') === 'sigma_alarms' ? 'sigma_alarm' : 'default',
             tag: job.tag,
             icon: 'ic_stat_sigma',
             color: '#111110',

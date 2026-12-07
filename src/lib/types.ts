@@ -317,6 +317,8 @@ export interface NotificationJob {
   task: Task;
   dateKey: string;
   followUp: boolean;
+  slot?: 'pre10' | 'due' | 'followup' | 'pm1' | 'pm5';
+  startsInMin?: number;
 }
 
 export type ToastTone = 'default' | 'success' | 'error';

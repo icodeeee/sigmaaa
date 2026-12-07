@@ -14,8 +14,10 @@ import {
 import { isCompleted, occursOn, tasksForDate } from './tasks';
 import type { AppMeta, NotificationJob, Settings, Task } from './types';
 
+const PRE_ALARM_MS = 10 * 60 * 1000;
 const FIRST_REMINDER_WINDOW_MS = 2 * 60 * 60 * 1000;
 const SMART_REMINDER_WINDOW_MS = 4 * 60 * 60 * 1000;
+const ANYTIME_SLOT_WINDOW_MS = 90 * 60 * 1000;
 const MAX_FOLLOW_UPS = 2;
 
 export interface ReminderInput {
@@ -73,58 +75,96 @@ export function planNotifications({
     : tasks;
 
   if (settings.taskReminders) {
-    const dueToday = tasksForDate(ownedTasks, today).filter(
+    const activeToday = tasksForDate(ownedTasks, today).filter(
       (task) =>
-        task.reminder &&
-        task.time &&
         task.status !== 'CANCELLED' &&
+        !task.archived &&
         !isCompleted(task, today),
     );
 
-    for (const task of dueToday) {
-      const dueTs = timestampFor(today, task.time as string);
-      const snoozeTs = task.snoozed?.[today];
-      const remindedTs = task.reminded?.[today];
-      const followUps = task.followUps?.[today] ?? 0;
+    for (const task of activeToday) {
+      if (task.time && task.reminder) {
+        const dueTs = timestampFor(today, task.time as string);
+        const preDueTs = dueTs - PRE_ALARM_MS;
+        const snoozeTs = task.snoozed?.[today];
+        const preRemindedTs = task.reminded?.[`${today}:pre10`];
+        const remindedTs = task.reminded?.[today];
+        const followUps = task.followUps?.[today] ?? 0;
 
-      let shouldFire = false;
-      let followUp = false;
+        let shouldFire = false;
+        let followUp = false;
+        let slot: NotificationJob['slot'] = 'due';
+        let remindedKey = today;
+        let startsInMin: number | undefined;
 
-      if (snoozeTs && nowTs < snoozeTs) {
+        if (snoozeTs && nowTs < snoozeTs) {
+          continue;
+        }
+
+        if (snoozeTs && nowTs >= snoozeTs) {
+          shouldFire = true;
+          slot = 'due';
+        } else if (nowTs >= preDueTs && nowTs < dueTs) {
+          if (!preRemindedTs) {
+            shouldFire = true;
+            slot = 'pre10';
+            remindedKey = `${today}:pre10`;
+            startsInMin = Math.max(1, Math.ceil((dueTs - nowTs) / 60000));
+          }
+        } else if (nowTs >= dueTs) {
+          if (!remindedTs) {
+            shouldFire = nowTs - dueTs <= FIRST_REMINDER_WINDOW_MS;
+            slot = 'due';
+          } else if (settings.smartReminders) {
+            const beyondDue = nowTs - dueTs;
+            const sinceLast = nowTs - remindedTs;
+            shouldFire =
+              followUps < MAX_FOLLOW_UPS &&
+              beyondDue <= SMART_REMINDER_WINDOW_MS &&
+              sinceLast >= gapMs;
+            followUp = shouldFire;
+            slot = 'followup';
+          }
+        }
+
+        if (!shouldFire) continue;
+
+        const next: Task = {
+          ...task,
+          reminded: { ...task.reminded, [remindedKey]: nowTs },
+          snoozed: { ...task.snoozed },
+          followUps: {
+            ...task.followUps,
+            [today]: followUp ? followUps + 1 : followUps,
+          },
+        };
+        if (slot !== 'pre10') delete next.snoozed[today];
+
+        changed.set(task.id, next);
+        result.jobs.push({ task: next, dateKey: today, followUp, slot, startsInMin });
         continue;
       }
 
-      if (snoozeTs && nowTs >= snoozeTs) {
-        shouldFire = true;
-      } else if (nowTs < dueTs) {
-        continue;
-      } else if (!remindedTs) {
-        shouldFire = nowTs - dueTs <= FIRST_REMINDER_WINDOW_MS;
-      } else if (settings.smartReminders) {
-        const beyondDue = nowTs - dueTs;
-        const sinceLast = nowTs - remindedTs;
-        shouldFire =
-          followUps < MAX_FOLLOW_UPS &&
-          beyondDue <= SMART_REMINDER_WINDOW_MS &&
-          sinceLast >= gapMs;
-        followUp = shouldFire;
+      // Anytime-of-day tasks: ring around 1/2 (13:30) and later at 5 (17:00) unless completed.
+      if (!task.time) {
+        const slots: Array<{ slot: 'pm1' | 'pm5'; hhmm: string }> = [
+          { slot: 'pm1', hhmm: '13:30' },
+          { slot: 'pm5', hhmm: '17:00' },
+        ];
+        for (const entry of slots) {
+          const slotTs = timestampFor(today, entry.hhmm);
+          const slotKey = `${today}:${entry.slot}`;
+          if (nowTs >= slotTs && nowTs < slotTs + ANYTIME_SLOT_WINDOW_MS && !task.reminded?.[slotKey]) {
+            const current = changed.get(task.id) ?? task;
+            const next: Task = {
+              ...current,
+              reminded: { ...current.reminded, [slotKey]: nowTs },
+            };
+            changed.set(task.id, next);
+            result.jobs.push({ task: next, dateKey: today, followUp: false, slot: entry.slot });
+          }
+        }
       }
-
-      if (!shouldFire) continue;
-
-      const next: Task = {
-        ...task,
-        reminded: { ...task.reminded, [today]: nowTs },
-        snoozed: { ...task.snoozed },
-        followUps: {
-          ...task.followUps,
-          [today]: followUp ? followUps + 1 : followUps,
-        },
-      };
-      delete next.snoozed[today];
-
-      changed.set(task.id, next);
-      result.jobs.push({ task: next, dateKey: today, followUp });
     }
   }
 

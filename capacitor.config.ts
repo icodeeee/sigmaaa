@@ -17,6 +17,12 @@ const config: CapacitorConfig = {
     PushNotifications: {
       presentationOptions: ['badge', 'sound', 'alert'],
     },
+    LocalNotifications: {
+      smallIcon: 'ic_stat_sigma',
+      iconColor: '#111110',
+      sound: 'sigma_alarm.wav',
+      presentationOptions: ['badge', 'sound', 'banner', 'list'],
+    },
   },
 };
 

@@ -12,6 +12,7 @@ export interface PushDevice {
 }
 export interface PushJob {
   key: string; userId: string; title: string; body: string; url: string; tag: string;
+  channelId?: 'sigma_alarms' | 'sigma_tasks';
 }
 export interface PushContext {
   users: User[]; tasks: Task[]; events: TaskEvent[]; notifications: TeamNotification[];
@@ -83,17 +84,56 @@ export function planPushJobs(context: PushContext, now = new Date(), timeZone = 
       if (notification.taskId && (!task || !canViewTask(user, task, context.events.filter((event) => event.taskId === task.id), context.users))) continue;
       // Assignment bodies can become stale after another handoff; only the current owner gets them.
       if (task && ['assigned', 'delegated', 'rollover', 'overdue'].includes(notification.kind) && (task.currentOwner !== user.id || task.status === 'CANCELLED' || occurrenceDone(task, local.date, context.events))) continue;
-      jobs.push({ key: 'inbox:' + notification.id, userId: user.id, title: notification.title, body: notification.body, url: task ? '/?task=' + encodeURIComponent(task.id) : '/', tag: 'sigma-team-' + notification.id });
+      const channelId: PushJob['channelId'] = ['assigned', 'delegated'].includes(notification.kind) ? 'sigma_alarms' : 'sigma_tasks';
+      jobs.push({ key: 'inbox:' + notification.id, userId: user.id, title: notification.title, body: notification.body, url: task ? '/?task=' + encodeURIComponent(task.id) : '/', tag: 'sigma-team-' + notification.id, channelId });
     }
     if (!settings.taskReminders) continue;
     for (const task of context.tasks) {
-      if (task.currentOwner !== user.id || !task.reminder || !task.time || task.archived || task.status === 'CANCELLED' || occurrenceDone(task, local.date, context.events) || !occursOn(task, local.date)) continue;
-      const due = zonedDeadline(local.date, task.time, timeZone);
-      const age = now.getTime() - due;
-      if (age < 0 || age > (settings.smartReminders ? 4 : 2) * 3600000 || (task.snoozedUntil && Date.parse(task.snoozedUntil) > now.getTime())) continue;
-      const reminderIndex = settings.smartReminders ? Math.min(2, Math.floor(age / (Math.max(10, settings.reminderIntervalMin || 30) * 60000))) : 0;
-      const key = 'due:' + task.id + ':' + user.id + ':' + local.date + ':' + task.time + ':' + reminderIndex;
-      jobs.push({ key, userId: user.id, title: task.title, body: reminderIndex > 0 ? 'This task is still pending. Tap to open SIGMA.' : 'Your task is due. Tap to open SIGMA.', url: '/?task=' + encodeURIComponent(task.id), tag: 'sigma-task-' + task.id + '-' + local.date });
+      if (task.currentOwner !== user.id || task.archived || task.status === 'CANCELLED' || occurrenceDone(task, local.date, context.events) || !occursOn(task, local.date)) continue;
+      if (task.time && task.reminder) {
+        const due = zonedDeadline(local.date, task.time, timeZone);
+        const preDue = due - 10 * 60000;
+        const age = now.getTime() - due;
+        if (task.snoozedUntil && Date.parse(task.snoozedUntil) > now.getTime()) continue;
+        if (now.getTime() >= preDue && age < 0) {
+          jobs.push({
+            key: 'pre10:' + task.id + ':' + user.id + ':' + local.date + ':' + task.time,
+            userId: user.id,
+            title: 'Alarm: ' + task.title,
+            body: 'Starts in 10 min (' + task.time + '). Tap to open SIGMA.',
+            url: '/?task=' + encodeURIComponent(task.id),
+            tag: 'sigma-alarm-' + task.id + '-' + local.date,
+            channelId: 'sigma_alarms',
+          });
+          continue;
+        }
+        if (age < 0 || age > (settings.smartReminders ? 4 : 2) * 3600000) continue;
+        const reminderIndex = settings.smartReminders ? Math.min(2, Math.floor(age / (Math.max(10, settings.reminderIntervalMin || 30) * 60000))) : 0;
+        const key = 'due:' + task.id + ':' + user.id + ':' + local.date + ':' + task.time + ':' + reminderIndex;
+        jobs.push({ key, userId: user.id, title: task.title, body: reminderIndex > 0 ? 'This task is still pending. Tap to open SIGMA.' : 'Your task is due. Tap to open SIGMA.', url: '/?task=' + encodeURIComponent(task.id), tag: 'sigma-task-' + task.id + '-' + local.date, channelId: 'sigma_alarms' });
+        continue;
+      }
+      if (!task.time) {
+        const slots = [
+          { slot: 'pm1', hhmm: '13:30', title: 'Reminder: ' + task.title, body: 'Midday check-in for today’s anytime task.' },
+          { slot: 'pm5', hhmm: '17:00', title: 'Reminder: ' + task.title, body: '5 PM reminder — still pending today.' },
+        ];
+        for (const entry of slots) {
+          const slotAt = zonedDeadline(local.date, entry.hhmm, timeZone);
+          const diff = now.getTime() - slotAt;
+          if (diff >= 0 && diff < 90 * 60000) {
+            jobs.push({
+              key: 'anytime:' + entry.slot + ':' + task.id + ':' + user.id + ':' + local.date,
+              userId: user.id,
+              title: entry.title,
+              body: entry.body,
+              url: '/?task=' + encodeURIComponent(task.id),
+              tag: 'sigma-anytime-' + entry.slot + '-' + task.id + '-' + local.date,
+              channelId: 'sigma_alarms',
+            });
+          }
+        }
+      }
     }
   }
   return jobs;

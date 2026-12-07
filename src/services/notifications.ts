@@ -150,21 +150,37 @@ export function taskNotification(
   task: Task,
   dateKey: string,
   followUp: boolean,
+  slot?: 'pre10' | 'due' | 'followup' | 'pm1' | 'pm5',
+  startsInMin?: number,
 ): { title: string; options: SigmaNotificationOptions } {
   const timeLabel = task.time ? `Was due at ${formatTime(task.time)}.` : '';
+  const title =
+    slot === 'pre10'
+      ? `Alarm: ${task.title}`
+      : slot === 'pm1' || slot === 'pm5'
+        ? `Reminder: ${task.title}`
+        : task.title;
+  const body =
+    slot === 'pre10'
+      ? `Starts in ${startsInMin || 10} min (${task.time ? formatTime(task.time) : ''}). Tap to open SIGMA.`
+      : slot === 'pm1'
+        ? 'Midday check-in for today’s anytime task.'
+        : slot === 'pm5'
+          ? '5 PM reminder — complete before day ends.'
+          : followUp
+            ? 'Still pending. Do it now?'
+            : `${timeLabel} Tap to open SIGMA.`.trim();
   return {
-    title: task.title,
+    title,
     options: {
-      body: followUp
-        ? 'Still pending. Do it now?'
-        : `${timeLabel} Tap to open SIGMA.`.trim(),
+      body,
       icon: ICON,
       badge: BADGE,
-      tag: `sigma-task-${task.id}-${dateKey}`,
-      renotify: followUp,
-      requireInteraction: false,
+      tag: slot ? `sigma-${slot}-${task.id}-${dateKey}` : `sigma-task-${task.id}-${dateKey}`,
+      renotify: followUp || slot === 'pre10',
+      requireInteraction: slot === 'pre10',
       timestamp: Date.now(),
-      vibrate: [80, 40, 80],
+      vibrate: slot === 'pre10' ? [160, 80, 160, 80, 160] : [80, 40, 80],
       actions: [
         { action: 'done', title: 'Done' },
         { action: 'snooze15', title: 'Snooze' },

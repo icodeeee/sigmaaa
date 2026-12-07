@@ -642,6 +642,7 @@ export function AddTaskSheet({
                       setManualScheduleOverride(true);
                       setDate(slot.date);
                       setTime(slot.time);
+                      setReminder(true);
                       setConflict(null);
                     }}
                     className="tap rounded-full bg-ink px-3 py-1 text-[11.5px] font-semibold text-canvas dark:bg-accent dark:text-[#101010]"
@@ -747,15 +748,19 @@ export function AddTaskSheet({
 
           <div className="flex items-center justify-between rounded-2xl border border-line bg-canvas px-4 py-3">
             <div>
-              <p className="text-[13.5px] font-medium">Remind me at due time</p>
+              <p className="text-[13.5px] font-medium">
+                {time ? 'Alarm 10 min before' : 'Anytime alerts'}
+              </p>
               <p className="text-[11.5px] text-muted">
-                {time ? `Alert at ${formatTime(time)}` : 'Add a time to enable alerts'}
+                {time
+                  ? `Rings 10 min before ${formatTime(time)}`
+                  : 'Rings on assign, around 1:30 PM & 5:00 PM'}
               </p>
             </div>
             <Toggle
-              checked={Boolean(reminder && time)}
+              checked={time ? Boolean(reminder && time) : true}
               onChange={(val) => setReminder(val)}
-              label="Remind me at due time"
+              label={time ? 'Alarm 10 min before' : 'Anytime alerts'}
               disabled={!time}
             />
           </div>

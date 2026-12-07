@@ -11,6 +11,8 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 import { connectBackgroundPush, disconnectBackgroundPush, type PushConnection } from '@/services/backgroundPush';
+import { clearNativeAlarms, syncNativeAlarms } from '@/services/nativeAlarms';
+import { playAlarmRing, playCompletionChime } from '@/lib/alarmSound';
 import { ApiError, apiFetch, setStoredBearerToken } from '@/lib/api';
 import {
   buildExport,
@@ -247,16 +249,29 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
       settingsRef.current = snap.settings;
       setAuthenticated(true);
 
-      // Surface newly arrived unread team notifications as OS notifications
-      if (firstSyncDoneRef.current && notificationPermission() === 'granted' && !pushActiveRef.current) {
+      // Surface newly arrived unread team notifications (assignments, completions, reminders)
+      if (firstSyncDoneRef.current) {
+        const taskById = new Map(snap.tasks.map((t) => [t.id, t]));
         for (const n of snap.notifications) {
           if (!n.read && !seenNotifIdsRef.current.has(n.id)) {
             seenNotifIdsRef.current.add(n.id);
-            void showLocalNotification(n.title, {
-              body: n.body,
-              tag: `sigma-team-${n.id}`,
-              data: { taskId: n.taskId, url: n.taskId ? `/?task=${n.taskId}` : '/' },
-            });
+            const related = n.taskId ? taskById.get(n.taskId) : undefined;
+            const relatedDone = related && (related.status === 'COMPLETED' || related.status === 'CANCELLED');
+            if ((n.kind === 'assigned' || n.kind === 'delegated') && !relatedDone) {
+              playAlarmRing();
+              toast(`${n.title}: ${n.body}`);
+            } else if (n.kind === 'completed') {
+              playCompletionChime();
+              toast(`${n.title}: ${n.body}`, 'success');
+            }
+            if (!isNativeAndroid() && notificationPermission() === 'granted' && !pushActiveRef.current) {
+              if ((n.kind === 'assigned' || n.kind === 'delegated') && relatedDone) continue;
+              void showLocalNotification(n.title, {
+                body: n.body,
+                tag: `sigma-team-${n.id}`,
+                data: { taskId: n.taskId, url: n.taskId ? `/?task=${n.taskId}` : '/' },
+              });
+            }
           }
         }
       } else {
@@ -272,7 +287,7 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
         meta: { ...metaRef.current, onboardingComplete: true },
       }).catch(() => undefined);
     },
-    [],
+    [toast],
   );
 
   const refresh = useCallback(async () => {
@@ -427,7 +442,7 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
     if (pushConnection.state === 'checking') return;
     const result = planNotifications({
       tasks: tasksRef.current,
-      settings: pushActiveRef.current ? {...settingsRef.current, taskReminders: false} : settingsRef.current,
+      settings: isNativeAndroid() ? {...settingsRef.current, taskReminders: false} : settingsRef.current,
       meta: metaRef.current,
       currentUserId: currentUserRef.current.id,
       permission: isNativeAndroid() ? permission : notificationPermission(),
@@ -441,9 +456,20 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
     if (result.metaChanged) saveMeta(result.meta);
 
     if (result.jobs.length) {
+      playAlarmRing();
       await Promise.allSettled(
         result.jobs.map((job) => {
-          const payload = taskNotification(job.task, job.dateKey, job.followUp);
+          const payload = taskNotification(
+            job.task,
+            job.dateKey,
+            job.followUp,
+            job.slot,
+            job.startsInMin,
+          );
+          if (isNativeAndroid()) {
+            toast(`${payload.title} — ${payload.options.body || ''}`);
+            return Promise.resolve(true);
+          }
           return showLocalNotification(payload.title, payload.options);
         }),
       );
@@ -456,7 +482,17 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
       );
       await showLocalNotification(payload.title, payload.options);
     }
-  }, [authenticated, permission, pushConnection.state, ready, saveMeta]);
+  }, [authenticated, permission, pushConnection.state, ready, saveMeta, toast]);
+
+  useEffect(() => {
+    if (!ready || !authenticated || !currentUser) return;
+    void syncNativeAlarms({
+      tasks,
+      settings,
+      userId: currentUser.id,
+      permission,
+    });
+  }, [authenticated, currentUser, permission, ready, settings, tasks]);
 
   useEffect(() => {
     if (!ready || !authenticated) return;
@@ -506,6 +542,7 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
   const switchDemoUser = useCallback(
     async (userId: string) => {
       await disconnectBackgroundPush().catch(() => undefined);
+      await clearNativeAlarms().catch(() => undefined);
       pushActiveRef.current = false;
       const res = await apiFetch<AuthResponsePayload>('/api/auth/demo', {
         method: 'POST',
@@ -521,6 +558,7 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await disconnectBackgroundPush().catch(() => undefined);
+    await clearNativeAlarms().catch(() => undefined);
     pushActiveRef.current = false;
     setPushConnection({state: 'off', message: 'Sign in to connect notifications.'});
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);

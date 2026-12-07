@@ -17,7 +17,8 @@ const resolve = Module._resolveFilename;
 Module._resolveFilename = function(request, ...args) { return resolve.call(this, request.startsWith('@/') ? path.join(root, 'src', request.slice(2)) : request, ...args); };
 require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, filename);
 const policy = require('../src/server/pushPolicy.ts');
-const { DEFAULT_SETTINGS, DEFAULT_PERMISSIONS_BY_ROLE } = require('../src/lib/types.ts');
+const reminders = require('../src/lib/reminders.ts');
+const { DEFAULT_META, DEFAULT_SETTINGS, DEFAULT_PERMISSIONS_BY_ROLE } = require('../src/lib/types.ts');
 const { mutateLocalDb, readLocalDb } = require('../src/server/localStore.ts');
 const store = require('../src/server/pushStore.ts');
 const push = require('../src/server/push.ts');
@@ -40,11 +41,17 @@ const context = (extra = {}) => ({
   preferences:{employee:{...DEFAULT_SETTINGS,quietStart:'22:00',quietEnd:'07:00'}},...extra,
 });
 
-test('timezone-aware reminders, quiet hours, completion and capped follow-ups', () => {
+test('timezone-aware reminders, 10-min pre-due alarm, anytime 1/2 & 5 alerts, completion and capped follow-ups', () => {
   assert.equal(policy.zonedDeadline('2026-12-03','10:00','Asia/Kolkata'),Date.parse('2026-12-03T04:30:00Z'));
   const now=new Date('2026-12-03T04:31:00Z');
   assert.equal(policy.planPushJobs(context(),now).length,1);
-  assert.equal(policy.planPushJobs(context(),new Date('2026-12-03T04:29:00Z')).length,0);
+  // 11 minutes prior -> no alarm yet; 10 minutes prior (09:50 IST = 04:20Z) -> pre10 alarm fires.
+  assert.equal(policy.planPushJobs(context(),new Date('2026-12-03T04:19:00Z')).length,0);
+  const preJobs=policy.planPushJobs(context(),new Date('2026-12-03T04:20:00Z'));
+  assert.equal(preJobs.length,1);
+  assert(preJobs[0].key.startsWith('pre10:'));
+  assert.equal(preJobs[0].channelId,'sigma_alarms');
+  assert.equal(policy.planPushJobs(context({tasks:[task('employee',{status:'COMPLETED'})]}),new Date('2026-12-03T04:20:00Z')).length,0);
   assert.equal(policy.planPushJobs(context({tasks:[task('employee',{status:'COMPLETED'})]}),now).length,0);
   assert.equal(policy.planPushJobs(context({tasks:[task('employee',{status:'CANCELLED'})]}),now).length,0);
   assert.equal(policy.planPushJobs(context({preferences:{employee:{...DEFAULT_SETTINGS,taskReminders:false}}}),now).length,0);
@@ -61,6 +68,50 @@ test('timezone-aware reminders, quiet hours, completion and capped follow-ups', 
   assert.equal(policy.planPushJobs(recurring,now).length,0);
   recurring.events.push({taskId:'task',eventType:'IN_PROGRESS',metadata:{dateKey:'2026-12-03'},createdAt:'2026-12-03T04:31:01Z'});
   assert.equal(policy.planPushJobs(recurring,new Date('2026-12-03T04:32:00Z')).length,1);
+
+  // Anytime-of-day tasks (no time) ring around 1/2 (13:30 IST = 08:00Z) and later at 5 (17:00 IST = 11:30Z), never if completed.
+  const anytime=task('employee',{time:undefined,reminder:false});
+  assert.equal(policy.planPushJobs(context({tasks:[anytime]}),new Date('2026-12-03T07:59:00Z')).length,0);
+  const pm1=policy.planPushJobs(context({tasks:[anytime]}),new Date('2026-12-03T08:05:00Z'));
+  assert.equal(pm1.length,1);
+  assert(pm1[0].key.startsWith('anytime:pm1:'));
+  const pm5=policy.planPushJobs(context({tasks:[anytime]}),new Date('2026-12-03T11:35:00Z'));
+  assert.equal(pm5.length,1);
+  assert(pm5[0].key.startsWith('anytime:pm5:'));
+  assert.equal(policy.planPushJobs(context({tasks:[task('employee',{time:undefined,reminder:false,status:'COMPLETED'})]}),new Date('2026-12-03T08:05:00Z')).length,0);
+  assert.equal(policy.planPushJobs(context({tasks:[task('employee',{time:undefined,reminder:false,status:'COMPLETED'})]}),new Date('2026-12-03T11:35:00Z')).length,0);
+});
+
+test('client alarm planner triggers 10 min before timed tasks, at 1/2 & 5 for anytime tasks, and stops when completed', () => {
+  const mkTask=(extra)=>({
+    ...task('employee',{date:'2026-12-03',time:'10:00',reminder:true,reminded:{},snoozed:{},followUps:{},...extra}),
+  });
+  const baseInput=(list,when)=>({
+    tasks:list, settings:{...DEFAULT_SETTINGS,quietStart:'22:00',quietEnd:'07:00'},
+    meta:{...DEFAULT_META,onboardingComplete:true}, currentUserId:'employee', now:when, permission:'granted',
+  });
+  const t1=mkTask({});
+  // Local 09:49 -> no alarm; 09:50 -> 10-min pre-due alarm fires once.
+  assert.equal(reminders.planNotifications(baseInput([t1],new Date('2026-12-03T09:49:00'))).jobs.length,0);
+  const preRes=reminders.planNotifications(baseInput([t1],new Date('2026-12-03T09:50:00')));
+  assert.equal(preRes.jobs.length,1);
+  assert.equal(preRes.jobs[0].slot,'pre10');
+  assert.equal(reminders.planNotifications(baseInput(preRes.tasks,new Date('2026-12-03T09:55:00'))).jobs.length,0);
+  // Completed timed task does not ring at 09:50.
+  assert.equal(reminders.planNotifications(baseInput([mkTask({status:'COMPLETED'})],new Date('2026-12-03T09:50:00'))).jobs.length,0);
+
+  // Anytime task rings once around 1:30 PM and once at 5:00 PM, never when completed.
+  const any=mkTask({time:undefined,reminder:false});
+  assert.equal(reminders.planNotifications(baseInput([any],new Date('2026-12-03T13:29:00'))).jobs.length,0);
+  const r1=reminders.planNotifications(baseInput([any],new Date('2026-12-03T13:35:00')));
+  assert.equal(r1.jobs.length,1);
+  assert.equal(r1.jobs[0].slot,'pm1');
+  assert.equal(reminders.planNotifications(baseInput(r1.tasks,new Date('2026-12-03T14:00:00'))).jobs.length,0);
+  const r5=reminders.planNotifications(baseInput(r1.tasks,new Date('2026-12-03T17:05:00')));
+  assert.equal(r5.jobs.length,1);
+  assert.equal(r5.jobs[0].slot,'pm5');
+  assert.equal(reminders.planNotifications(baseInput(r5.tasks,new Date('2026-12-03T17:30:00'))).jobs.length,0);
+  assert.equal(reminders.planNotifications(baseInput([mkTask({time:undefined,reminder:false,status:'COMPLETED'})],new Date('2026-12-03T17:05:00'))).jobs.length,0);
 });
 
 test('notifications preserve hierarchy privacy and discard stale assignment alerts', () => {
@@ -122,6 +173,25 @@ test('device binding, atomic deduplication, failure retry and expired device cle
   await mutateLocalDb((db)=>{ for(const delivery of Object.values(db.pushDeliveries||{})) if(delivery.status==='failed') delivery.leaseUntil=0; });
   const retried=await push.dispatchPush(session.organizationId,sender);
   assert.equal(retried.sent,1);
+  // Completed notification reaches the assigner cleanly when another teammate completes the task.
+  await mutateLocalDb((db) => {
+    db.preferences[session.userId] = { ...DEFAULT_SETTINGS, quietStart: '00:00', quietEnd: '00:00' };
+  });
+  const assignee = await service.adminUpsertOrgMember(session, {
+    name: 'Worker Bee', email: 'worker@push.example', password: 'password-test-123',
+    role: 'member', jobTitle: 'Associate', department: 'Ops', teamId: account.user.teamId || null, managerId: account.user.id,
+  });
+  const assignedTask = await service.createTaskForSession(session, {
+    title: 'Close vendor invoice', date: new Date().toISOString().slice(0, 10),
+    priority: 'high', repeat: 'none', reminder: false, assignTo: assignee.id,
+  });
+  const assigneeSession = verifySessionToken((await service.loginWithEmail(assignee.id, 'password-test-123')).token);
+  await service.performTaskActionForSession(assigneeSession, assignedTask.task.id, { action: 'COMPLETE' });
+  const adminSnap = await service.getWorkspaceSnapshot(session);
+  assert(adminSnap.notifications.some((n) => n.taskId === assignedTask.task.id && n.kind === 'completed' && n.userId === account.user.id));
+  const completedPush = await push.dispatchPush(session.organizationId, sender);
+  assert.equal(completedPush.sent, 1);
+
   const stranger=await service.registerAccount({name:'Other Admin',email:'other@push.example',password:'password-test-123',organizationName:'Other Push'});
   await store.removePushDevice(endpoint,stranger.user.id);
   assert.equal((await store.loadPushContext(session.organizationId)).devices.length,1);
@@ -231,7 +301,8 @@ test('native Android FCM token validation, configuration, dispatch, and expiry c
     assert.equal(oauthCalls, 1);
     assert.equal(fcmPayload.message.token, fcmToken);
     assert.equal(fcmPayload.message.notification.title, 'Android Task Alert');
-    assert.equal(fcmPayload.message.android.notification.channel_id, 'sigma_tasks');
+    assert.equal(fcmPayload.message.android.notification.channel_id, 'sigma_alarms');
+    assert.equal(fcmPayload.message.android.notification.sound, 'sigma_alarm');
 
     await mutateLocalDb((db) => {
       db.notifications.push({

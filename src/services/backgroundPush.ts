@@ -75,15 +75,26 @@ async function connectNativeAndroid(): Promise<PushConnection> {
   if (status.receive !== 'granted') {
     return { state: 'off', message: 'Tap Enable notifications to allow alerts on this phone.' };
   }
-  await PushNotifications.createChannel({
-    id: 'sigma_tasks',
-    name: 'SIGMA Task Alerts',
-    description: 'Task assignments, team updates, and scheduled reminders',
-    importance: 4,
-    visibility: 1,
-    sound: 'default',
-    vibration: true,
-  }).catch(() => undefined);
+  await Promise.all([
+    PushNotifications.createChannel({
+      id: 'sigma_alarms',
+      name: 'SIGMA Task Alarms',
+      description: '10-minute pre-task alarms and anytime reminders',
+      importance: 5,
+      visibility: 1,
+      sound: 'sigma_alarm.wav',
+      vibration: true,
+    }),
+    PushNotifications.createChannel({
+      id: 'sigma_tasks',
+      name: 'SIGMA Task Alerts',
+      description: 'Task completions, updates, and comments',
+      importance: 4,
+      visibility: 1,
+      sound: 'default',
+      vibration: true,
+    }),
+  ]).catch(() => undefined);
   await ensureNativeListeners();
   const token = await obtainFcmToken();
   try { localStorage.setItem(FCM_TOKEN_KEY, token); } catch { /* ignore storage errors */ }
