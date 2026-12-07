@@ -8,6 +8,6 @@ node_modules
 android
 assets
 mobile-www
-*.apk
+/SIGMA.apk
 firebase-debug.log
 .firebaserc
