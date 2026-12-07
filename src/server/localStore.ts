@@ -17,7 +17,13 @@ function candidatePaths(): string[] {
 let resolvedPath: string | null = null;
 
 async function ensureDbFile(): Promise<string | null> {
-  if (process.env.VERCEL && process.env.NODE_ENV === 'production') throw new Error('Configure Supabase before running a Vercel production deployment.');
+  if (
+    process.env.SIGMA_REQUIRE_SUPABASE === 'true' &&
+    process.env.VERCEL &&
+    process.env.NODE_ENV === 'production'
+  ) {
+    throw new Error('Configure Supabase before running a Vercel production deployment.');
+  }
   if (resolvedPath) return resolvedPath;
 
   for (const target of candidatePaths()) {
