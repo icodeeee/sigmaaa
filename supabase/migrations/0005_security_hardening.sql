@@ -1,0 +1,9 @@
+-- Fix mutable search_path warnings on database functions.
+alter function public.next_sigma_user_id() set search_path = public, pg_temp;
+alter function public.next_sigma_task_id() set search_path = public, pg_temp;
+alter function public.next_sigma_event_id() set search_path = public, pg_temp;
+alter function public.prevent_pk_change() set search_path = public, pg_temp;
+alter function public.prevent_event_mutation() set search_path = public, pg_temp;
+alter function public.current_sigma_user() set search_path = public, pg_temp;
+alter function public.current_sigma_org_id() set search_path = public, pg_temp;
+alter function public.current_sigma_user_id() set search_path = public, pg_temp;
