@@ -5,7 +5,10 @@ import { DomainError } from './domain';
 
 export interface PushDevice {
   id: string; userId: string; endpoint: string;
-  keys: { p256dh: string; auth: string }; createdAt: string;
+  platform?: 'web' | 'ios' | 'android';
+  keys?: { p256dh: string; auth: string };
+  deviceToken?: string;
+  createdAt: string;
 }
 export interface PushJob {
   key: string; userId: string; title: string; body: string; url: string; tag: string;
@@ -13,6 +16,15 @@ export interface PushJob {
 export interface PushContext {
   users: User[]; tasks: Task[]; events: TaskEvent[]; notifications: TeamNotification[];
   devices: PushDevice[]; preferences: Record<string, Settings>;
+}
+
+export function validateFcmDevice(deviceToken: unknown) {
+  if (typeof deviceToken !== 'string') throw new DomainError('Invalid device notification token.');
+  const trimmed = deviceToken.trim();
+  if (trimmed.length < 20 || trimmed.length > 4096 || !/^[A-Za-z0-9:_-]+$/.test(trimmed)) {
+    throw new DomainError('Invalid device notification token.');
+  }
+  return { endpoint: `fcm:${trimmed}`, deviceToken: trimmed };
 }
 
 export function validatePushDevice(endpoint: unknown, keys: unknown) {

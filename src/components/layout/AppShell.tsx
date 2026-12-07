@@ -18,6 +18,7 @@ import { TaskDetailSheet } from '@/components/tasks/TaskDetailSheet';
 import { DelegateSheet } from '@/components/tasks/DelegateSheet';
 import { CantDoSheet } from '@/components/tasks/CantDoSheet';
 import { NotificationsSheet } from '@/components/notifications/NotificationsSheet';
+import { NotificationSetup } from '@/components/notifications/NotificationSetup';
 import { SearchSheet } from '@/components/search/SearchSheet';
 import { InstallGuideSheet } from '@/components/install/InstallGuideSheet';
 import { PwaRuntime } from '@/components/pwa/PwaRuntime';
@@ -190,6 +191,8 @@ export function AppShell() {
             onOpenSearch={() => setSearchOpen(true)}
             onOpenNotifications={() => setNotificationsOpen(true)}
           />
+
+          {tab !== 'profile' && <NotificationSetup onInstall={() => setInstallOpen(true)} onSettings={() => setTab('profile')} />}
 
           {tab === 'admin' && isAdmin && <AdminView />}
           {tab === 'home' && (

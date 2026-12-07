@@ -52,9 +52,11 @@ import { DEFAULT_META, DEFAULT_SETTINGS } from '@/lib/types';
 import {
   isStandalone,
   isIOS,
+  isNativeAndroid,
   motivationNotification,
   notificationPermission,
-  requestNotificationPermission,
+  requestAppNotificationPermission,
+  resolveNotificationPermission,
   showLocalNotification,
   taskNotification,
 } from '@/services/notifications';
@@ -333,25 +335,36 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
         // ignore offline read errors
       }
 
-      await Promise.all([refresh(), loadDemoDir()]);
+      const [, , initialPermission] = await Promise.all([
+        refresh(),
+        loadDemoDir(),
+        resolveNotificationPermission(),
+      ]);
       if (mountedRef.current) {
-        setPermission(notificationPermission());
-        setInstalled(isStandalone());
+        setPermission(initialPermission);
+        setInstalled(isStandalone() || isNativeAndroid());
         setReady(true);
       }
     })();
 
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
-      setPermission(notificationPermission());
-      setInstalled(isStandalone());
+      void resolveNotificationPermission().then((next) => {
+        if (mountedRef.current) setPermission(next);
+      });
+      setInstalled(isStandalone() || isNativeAndroid());
+      void refresh();
+    };
+    const onPushReceived = () => {
       void refresh();
     };
 
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('sigma:push-received', onPushReceived);
     return () => {
       mountedRef.current = false;
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('sigma:push-received', onPushReceived);
       channel?.close();
       channelRef.current = null;
     };
@@ -417,7 +430,7 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
       settings: pushActiveRef.current ? {...settingsRef.current, taskReminders: false} : settingsRef.current,
       meta: metaRef.current,
       currentUserId: currentUserRef.current.id,
-      permission: notificationPermission(),
+      permission: isNativeAndroid() ? permission : notificationPermission(),
     });
 
     if (result.tasksChanged) {
@@ -443,7 +456,7 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
       );
       await showLocalNotification(payload.title, payload.options);
     }
-  }, [authenticated, ready, saveMeta, pushConnection.state]);
+  }, [authenticated, permission, pushConnection.state, ready, saveMeta]);
 
   useEffect(() => {
     if (!ready || !authenticated) return;
@@ -462,10 +475,10 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
       });
       setStoredBearerToken(res.token);
       firstSyncDoneRef.current = false;
-      await refresh();
+      applySnapshot(await apiFetch<WorkspaceSnapshot>('/api/workspace'));
       toast(`Welcome back, ${res.user.name.split(' ')[0]}`, 'success');
     },
-    [refresh, toast],
+    [applySnapshot, toast],
   );
 
   const register = useCallback(
@@ -484,10 +497,10 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
       });
       setStoredBearerToken(res.token);
       firstSyncDoneRef.current = false;
-      await refresh();
+      applySnapshot(await apiFetch<WorkspaceSnapshot>('/api/workspace'));
       toast(`Joined ${res.organization.name} (${res.user.id})`, 'success');
     },
-    [refresh, toast],
+    [applySnapshot, toast],
   );
 
   const switchDemoUser = useCallback(
@@ -878,7 +891,9 @@ export function SigmaProvider({ children }: { children: ReactNode }) {
         return notificationPermission();
       }
       // Permission is requested only from an explicit Enable action, never during task capture.
-      const result = options?.silent ? notificationPermission() : await requestNotificationPermission();
+      const result = options?.silent
+        ? await resolveNotificationPermission()
+        : await requestAppNotificationPermission();
       setPermission(result);
       if (result === 'granted') {
         try {

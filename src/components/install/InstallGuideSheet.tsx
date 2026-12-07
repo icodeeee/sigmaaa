@@ -35,10 +35,9 @@ export function InstallGuideSheet({
         ]
       : platform === 'android'
         ? [
-            'Open SIGMA in Chrome (or your main browser).',
-            'Tap the three-dot menu in the top-right corner.',
-            'Choose "Install app" or "Add to Home screen".',
-            'Confirm — SIGMA will appear with your apps.',
+            'Tap "Download Android App (.apk)" below to download SIGMA.',
+            'Open the downloaded SIGMA.apk file and allow installation if prompted.',
+            'Launch SIGMA from your home screen, sign in, and allow notifications for background reminders.',
           ]
         : [
             'Open SIGMA in Chrome or Edge.',
@@ -54,7 +53,27 @@ export function InstallGuideSheet({
       title="Install SIGMA"
       description="One URL, one icon. No app store required."
       footer={
-        canPrompt ? (
+        platform === 'android' ? (
+          <div className="flex flex-col gap-2">
+            <a
+              href="/downloads/SIGMA.apk"
+              download="SIGMA.apk"
+              className="tap inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-ink px-4 text-[14px] font-semibold text-canvas transition hover:opacity-90 dark:bg-accent dark:text-[#111]"
+            >
+              <Icon name="install" size={17} />
+              Download Android App (.apk)
+            </a>
+            {canPrompt ? (
+              <Button variant="secondary" full onClick={() => void handleInstall()}>
+                Install web app instead
+              </Button>
+            ) : (
+              <Button variant="secondary" full onClick={onClose}>
+                Got it
+              </Button>
+            )}
+          </div>
+        ) : canPrompt ? (
           <div className="flex gap-2.5">
             <Button variant="secondary" onClick={onClose}>
               Later

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1075886418839",
+    "project_id": "sigma-tasks-20261207",
+    "storage_bucket": "sigma-tasks-20261207.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1075886418839:android:d559d552cd5deb8770b2d2",
+        "android_client_info": {
+          "package_name": "com.sigma.tasks"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDtzbulLBx2eHo66N9kMTwLDO4gwOVjA3Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

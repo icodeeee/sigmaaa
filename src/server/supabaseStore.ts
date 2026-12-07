@@ -1,4 +1,5 @@
 import { isTaskCategory } from '@/lib/taskCategories';
+import { DomainError } from './domain';
 import {
   DEFAULT_PERMISSIONS_BY_ROLE,
   DEFAULT_SETTINGS,
@@ -55,10 +56,17 @@ export async function supabaseRest<T>(
       ...(init.headers as Record<string, string> | undefined),
     },
     cache: 'no-store',
+    signal: init.signal ?? AbortSignal.timeout(10000),
   });
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Supabase REST error (${res.status}): ${text}`);
+    // Never return database responses or credentials to clients.
+    console.error('[SIGMA database] REST request failed', res.status);
+    throw new DomainError(
+      res.status === 401 || res.status === 403
+        ? 'The company database connection needs attention. Please contact your admin.'
+        : 'The company database is temporarily unavailable. Please try again.',
+      503, 'DATABASE_UNAVAILABLE',
+    );
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -88,7 +96,10 @@ export async function supabaseAuthSignIn(email: string, password: string) {
   });
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error_description || data.msg || 'Invalid credentials');
+    if (data.error_code === 'invalid_credentials' || (res.status === 400 && /invalid login credentials/i.test(data.error_description || data.msg || ''))) {
+      throw new DomainError('Invalid ID or password.', 401, 'INVALID_CREDENTIALS');
+    }
+    throw new DomainError('Sign-in is temporarily unavailable. Please try again or contact your admin.', 503, 'AUTH_UNAVAILABLE');
   }
   return data as {
     access_token: string;

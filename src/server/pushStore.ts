@@ -26,7 +26,18 @@ export async function loadPushContext(organizationId: string): Promise<PushConte
       users, tasks: db.tasks.filter((task) => task.organizationId === organizationId),
       events: db.events.filter((event) => event.organizationId === organizationId),
       notifications: db.notifications.filter((notification) => notification.organizationId === organizationId),
-      devices: db.pushSubscriptions.filter((device) => userIds.has(device.userId) && device.keys?.auth && device.keys?.p256dh).map((device) => ({ ...device, keys: { auth: device.keys!.auth, p256dh: device.keys!.p256dh } })),
+      devices: db.pushSubscriptions
+        .filter((device) => userIds.has(device.userId) && ((device.keys?.auth && device.keys?.p256dh) || device.deviceToken))
+        .map((device): PushDevice => device.deviceToken
+          ? {
+              id: device.id, userId: device.userId, endpoint: device.endpoint,
+              platform: 'android', deviceToken: device.deviceToken, createdAt: device.createdAt,
+            }
+          : {
+              id: device.id, userId: device.userId, endpoint: device.endpoint,
+              platform: device.platform, keys: { auth: device.keys!.auth, p256dh: device.keys!.p256dh },
+              createdAt: device.createdAt,
+            }),
       preferences: db.preferences,
     };
   }
@@ -51,10 +62,27 @@ export async function loadPushContext(organizationId: string): Promise<PushConte
       }
       return mapSqlTask(row, chain);
     }),
-    devices: deviceRows.filter((row) => row.p256dh && row.auth_secret).map((row) => ({
-      id: String(row.id), userId: String(row.user_id), endpoint: String(row.endpoint),
-      keys: { p256dh: String(row.p256dh), auth: String(row.auth_secret) }, createdAt: String(row.created_at),
-    })),
+    devices: deviceRows.flatMap((row): PushDevice[] => {
+      if (row.p256dh && row.auth_secret) {
+        return [{
+          id: String(row.id), userId: String(row.user_id),
+          platform: (row.platform as PushDevice['platform']) || 'web',
+          endpoint: String(row.endpoint),
+          keys: { p256dh: String(row.p256dh), auth: String(row.auth_secret) },
+          createdAt: String(row.created_at),
+        }];
+      }
+      const endpoint = String(row.endpoint || '');
+      const token = row.device_token ? String(row.device_token) : (endpoint.startsWith('fcm:') ? endpoint.slice(4) : '');
+      if (!token) return [];
+      return [{
+        id: String(row.id), userId: String(row.user_id),
+        platform: 'android',
+        endpoint: endpoint || `fcm:${token}`,
+        deviceToken: token,
+        createdAt: String(row.created_at),
+      }];
+    }),
     preferences: Object.fromEntries(users.map((user) => [user.id, mapSqlPreferences(prefRows.find((row) => row.user_id === user.id), user.name)])),
   };
 }

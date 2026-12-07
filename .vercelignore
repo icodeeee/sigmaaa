@@ -5,3 +5,9 @@ node_modules
 .env
 .env*.local
 *.tsbuildinfo
+android
+assets
+mobile-www
+*.apk
+firebase-debug.log
+.firebaserc

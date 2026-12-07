@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>SIGMA — Offline</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: #f6f6f3;
+        color: #111110;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        body { background: #0b0b0c; color: #f5f5f1; }
+        .card { background: #141416; border-color: #262629; }
+        .muted { color: #a1a19a; }
+        button { background: #d3ff41; color: #101010; }
+      }
+      .card {
+        width: 100%;
+        max-width: 340px;
+        border: 1px solid #e2e2dc;
+        background: #ffffff;
+        border-radius: 20px;
+        padding: 24px;
+        text-align: center;
+      }
+      .mark {
+        width: 48px;
+        height: 48px;
+        margin: 0 auto 16px;
+        border-radius: 14px;
+        background: #111110;
+        color: #d3ff41;
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        font-size: 28px;
+      }
+      h1 { margin: 0 0 8px; font-size: 18px; }
+      .muted { margin: 0 0 20px; font-size: 13px; line-height: 1.5; color: #66665e; }
+      button {
+        border: 0;
+        border-radius: 999px;
+        background: #111110;
+        color: #f6f6f3;
+        padding: 12px 20px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="mark">Σ</div>
+      <h1>Unable to reach SIGMA</h1>
+      <p class="muted">Check your mobile data or Wi-Fi connection, then try opening SIGMA again.</p>
+      <button onclick="window.location.href='https://sigmaaa-omega.vercel.app'">Try again</button>
+    </main>
+  </body>
+</html>

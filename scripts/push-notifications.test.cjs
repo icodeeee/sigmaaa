@@ -162,3 +162,100 @@ test('scheduler endpoints fail closed without a secret or with the wrong bearer'
   assert.doesNotThrow(()=>requireCron({headers:new Headers({authorization:'Bearer scheduler-test-secret'})}));
   if(saved===undefined)delete process.env.CRON_SECRET;else process.env.CRON_SECRET=saved;
 });
+
+test('native Android FCM token validation, configuration, dispatch, and expiry cleanup', async () => {
+  assert.throws(() => policy.validateFcmDevice('short'));
+  assert.throws(() => policy.validateFcmDevice('https://bad.token/with/slashes'));
+  const fcmToken = 'fcmTestTokenValue_1234567890:APA91bExampleDeviceRegistration';
+  assert.deepEqual(policy.validateFcmDevice(fcmToken), {
+    endpoint: `fcm:${fcmToken}`,
+    deviceToken: fcmToken,
+  });
+
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const savedJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+    project_id: 'sigma-test-project',
+    client_email: 'firebase-adminsdk@sigma-test-project.iam.gserviceaccount.com',
+    private_key: privateKey,
+  });
+  const parsed = push.fcmConfiguration();
+  assert.equal(parsed?.projectId, 'sigma-test-project');
+
+  const account = await service.registerAccount({
+    name: 'Android Admin',
+    email: 'android-fcm@push.example',
+    password: 'password-test-123',
+    organizationName: 'Android FCM Push Org',
+  });
+  const session = verifySessionToken(account.token);
+  await service.savePushSubscription(session, { platform: 'android', deviceToken: fcmToken });
+
+  const now = new Date();
+  await mutateLocalDb((db) => {
+    db.preferences[session.userId] = { ...DEFAULT_SETTINGS, quietStart: '00:00', quietEnd: '00:00' };
+    db.notifications.push({
+      id: 'fcm-notice-1',
+      organizationId: session.organizationId,
+      userId: session.userId,
+      kind: 'assigned',
+      title: 'Android Task Alert',
+      body: 'Delivered over FCM',
+      read: false,
+      createdAt: now.toISOString(),
+    });
+  });
+
+  const savedFetch = global.fetch;
+  let oauthCalls = 0;
+  let fcmPayload = null;
+  try {
+    global.fetch = async (url, init) => {
+      if (String(url).includes('oauth2.googleapis.com/token')) {
+        oauthCalls++;
+        return Response.json({ access_token: 'mock-fcm-access-token', expires_in: 3600 });
+      }
+      if (String(url).includes('fcm.googleapis.com/v1/projects/sigma-test-project/messages:send')) {
+        fcmPayload = JSON.parse(init.body);
+        return Response.json({ name: 'projects/sigma-test-project/messages/0:1' });
+      }
+      throw new Error('Unexpected fetch URL: ' + url);
+    };
+
+    const delivered = await push.dispatchPush(session.organizationId);
+    assert.equal(delivered.sent, 1);
+    assert.equal(oauthCalls, 1);
+    assert.equal(fcmPayload.message.token, fcmToken);
+    assert.equal(fcmPayload.message.notification.title, 'Android Task Alert');
+    assert.equal(fcmPayload.message.android.notification.channel_id, 'sigma_tasks');
+
+    await mutateLocalDb((db) => {
+      db.notifications.push({
+        id: 'fcm-notice-unreg',
+        organizationId: session.organizationId,
+        userId: session.userId,
+        kind: 'comment',
+        title: 'Expired Device',
+        body: 'Should prune token',
+        read: false,
+        createdAt: new Date().toISOString(),
+      });
+    });
+
+    global.fetch = async () => Response.json({
+      error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] },
+    }, { status: 404 });
+
+    const expired = await push.dispatchPush(session.organizationId);
+    assert.equal(expired.expired, 1);
+    assert.equal((await store.loadPushContext(session.organizationId)).devices.length, 0);
+  } finally {
+    global.fetch = savedFetch;
+    if (savedJson === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = savedJson;
+  }
+});

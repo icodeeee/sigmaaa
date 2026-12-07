@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect } from 'react';
-import { registerServiceWorker } from '@/services/notifications';
+import { isNativeAndroid, registerServiceWorker } from '@/services/notifications';
 
 /** Registers the service worker in production. Renders nothing. */
 export function PwaRuntime() {
   useEffect(() => {
+    if (isNativeAndroid()) return undefined;
     void registerServiceWorker();
 
     const onVisible = () => {

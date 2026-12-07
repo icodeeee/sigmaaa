@@ -30,3 +30,16 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# android / firebase local artifacts
+android/.gradle/
+android/.idea/
+android/**/build/
+android/local.properties
+*.apk
+!public/downloads/SIGMA.apk
+*.aab
+*.jks
+*.keystore
+*firebase-adminsdk*.json
+firebase-debug.log

@@ -1,10 +1,115 @@
+import type { PluginListenerHandle } from '@capacitor/core';
+import { PushNotifications, type ActionPerformed } from '@capacitor/push-notifications';
 import { apiFetch } from '@/lib/api';
-import { isIOS, isStandalone, notificationPermission, registerServiceWorker } from './notifications';
+import { isIOS, isNativeAndroid, isStandalone, notificationPermission, registerServiceWorker } from './notifications';
 
 export type PushState = 'checking' | 'active' | 'off' | 'needs-install' | 'not-configured' | 'unsupported' | 'error';
 export interface PushConnection { state: PushState; message: string }
 
+const FCM_TOKEN_KEY = 'sigma:fcm-token';
+let nativeListenersAttached = false;
+
+function safeAppPath(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string') return '/';
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/';
+  return trimmed;
+}
+
+async function ensureNativeListeners() {
+  if (nativeListenersAttached) return;
+  nativeListenersAttached = true;
+  await PushNotifications.addListener('pushNotificationReceived', () => {
+    window.dispatchEvent(new Event('sigma:push-received'));
+  });
+  await PushNotifications.addListener('pushNotificationActionPerformed', (event: ActionPerformed) => {
+    const target = safeAppPath(event.notification?.data?.url);
+    window.dispatchEvent(new Event('sigma:push-received'));
+    if (target && window.location.pathname + window.location.search !== target) {
+      window.history.pushState(null, '', target);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+  });
+}
+
+async function obtainFcmToken(): Promise<string> {
+  let regHandle: PluginListenerHandle | undefined;
+  let errHandle: PluginListenerHandle | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<string>(async (resolve, reject) => {
+      let settled = false;
+      const done = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        fn();
+      };
+      timer = setTimeout(() => done(() => reject(new Error('Push registration timed out.'))), 12000);
+      regHandle = await PushNotifications.addListener('registration', (token) => {
+        done(() => resolve(token.value));
+      });
+      errHandle = await PushNotifications.addListener('registrationError', (err) => {
+        done(() => reject(new Error(err?.error || 'Could not register this device for push alerts.')));
+      });
+      await PushNotifications.register();
+    });
+  } finally {
+    await regHandle?.remove().catch(() => undefined);
+    await errHandle?.remove().catch(() => undefined);
+  }
+}
+
+async function connectNativeAndroid(): Promise<PushConnection> {
+  const config = await pushApi<{ enabled: boolean; publicKey: string | null; fcmEnabled?: boolean }>('/api/push');
+  if (!config.fcmEnabled) {
+    return {
+      state: 'not-configured',
+      message: 'Native Android notifications are not configured on this server yet. Contact your company admin.',
+    };
+  }
+  const status = await PushNotifications.checkPermissions();
+  if (status.receive === 'denied') {
+    return { state: 'off', message: 'Notifications are blocked. Enable them for SIGMA in Android Settings.' };
+  }
+  if (status.receive !== 'granted') {
+    return { state: 'off', message: 'Tap Enable notifications to allow alerts on this phone.' };
+  }
+  await PushNotifications.createChannel({
+    id: 'sigma_tasks',
+    name: 'SIGMA Task Alerts',
+    description: 'Task assignments, team updates, and scheduled reminders',
+    importance: 4,
+    visibility: 1,
+    sound: 'default',
+    vibration: true,
+  }).catch(() => undefined);
+  await ensureNativeListeners();
+  const token = await obtainFcmToken();
+  try { localStorage.setItem(FCM_TOKEN_KEY, token); } catch { /* ignore storage errors */ }
+  await pushApi<{ userId: string }>('/api/push', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'subscribe', platform: 'android', deviceToken: token }),
+  });
+  return { state: 'active', message: 'Native Android alerts and due-time reminders can reach this phone even when SIGMA is closed.' };
+}
+
+async function disconnectNativeAndroid() {
+  let token: string | null = null;
+  try { token = localStorage.getItem(FCM_TOKEN_KEY); } catch { /* ignore */ }
+  const work: Promise<unknown>[] = [
+    PushNotifications.removeAllDeliveredNotifications().catch(() => undefined),
+    PushNotifications.unregister().catch(() => undefined),
+  ];
+  if (token) {
+    work.push(pushApi('/api/push', { method: 'POST', body: JSON.stringify({ action: 'unsubscribe', deviceToken: token }) }));
+  }
+  try { localStorage.removeItem(FCM_TOKEN_KEY); } catch { /* ignore */ }
+  await Promise.allSettled(work);
+}
+
 async function connect(): Promise<PushConnection> {
+  if (isNativeAndroid()) return connectNativeAndroid();
   if (isIOS() && !isStandalone()) return { state: 'needs-install', message: 'Add SIGMA to your iPhone Home Screen, then open it from the icon to enable notifications.' };
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return { state: 'unsupported', message: 'Background notifications are not supported in this browser.' };
   const config = await pushApi<{ enabled: boolean; publicKey: string | null }>('/api/push');
@@ -52,6 +157,10 @@ async function connect(): Promise<PushConnection> {
 }
 
 async function disconnect() {
+  if (isNativeAndroid()) {
+    await disconnectNativeAndroid();
+    return;
+  }
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
   const registration = await navigator.serviceWorker.getRegistration();
   const subscription = await registration?.pushManager.getSubscription();

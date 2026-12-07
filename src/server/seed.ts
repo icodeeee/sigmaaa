@@ -38,6 +38,7 @@ export interface LocalDatabase {
     platform: 'web' | 'ios' | 'android';
     endpoint: string;
     keys?: Record<string, string>;
+    deviceToken?: string;
     createdAt: string;
   }>;
 }

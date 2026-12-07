@@ -1,4 +1,4 @@
-import { validatePushDevice, zonedParts } from './pushPolicy';
+import { validateFcmDevice, validatePushDevice, zonedParts } from './pushPolicy';
 import { requireCompanyAdmin, validateCompanyLinks, validateMemberInput, type MemberInput } from './organization';
 import crypto from 'node:crypto';
 import { addDays, todayKey } from '@/lib/date';
@@ -1169,12 +1169,27 @@ export async function savePushSubscription(
   session: SessionPayload,
   payload: {
     platform?: 'web' | 'ios' | 'android';
-    endpoint: string;
+    endpoint?: string;
     keys?: Record<string, string>;
+    deviceToken?: string;
   },
 ) {
-  const valid = validatePushDevice(payload.endpoint, payload.keys);
-  payload = { ...payload, ...valid };
+  let normalizedEndpoint: string;
+  let normalizedPlatform: 'web' | 'ios' | 'android' = payload.platform || 'web';
+  let normalizedKeys: Record<string, string> | undefined;
+  let normalizedToken: string | undefined;
+
+  if (typeof payload.deviceToken === 'string') {
+    const valid = validateFcmDevice(payload.deviceToken);
+    normalizedEndpoint = valid.endpoint;
+    normalizedToken = valid.deviceToken;
+    normalizedPlatform = 'android';
+  } else {
+    const valid = validatePushDevice(payload.endpoint, payload.keys);
+    normalizedEndpoint = valid.endpoint;
+    normalizedKeys = valid.keys;
+  }
+
   // Resolve the caller from the server session before binding a device.
   await getWorkspaceSnapshot(session);
   if (isSupabaseConfigured()) {
@@ -1183,10 +1198,11 @@ export async function savePushSubscription(
       headers: { Prefer: 'resolution=merge-duplicates' },
       body: JSON.stringify({
         user_id: session.userId,
-        platform: payload.platform || 'web',
-        endpoint: payload.endpoint,
-        p256dh: payload.keys?.p256dh || null,
-        auth_secret: payload.keys?.auth || null,
+        platform: normalizedPlatform,
+        endpoint: normalizedEndpoint,
+        p256dh: normalizedKeys?.p256dh || null,
+        auth_secret: normalizedKeys?.auth || null,
+        device_token: normalizedToken || null,
       }),
     });
     return;
@@ -1194,18 +1210,21 @@ export async function savePushSubscription(
 
   await mutateLocalDb((db) => {
     const existing = db.pushSubscriptions.find(
-      (s) => s.endpoint === payload.endpoint,
+      (s) => s.endpoint === normalizedEndpoint,
     );
     if (existing) {
       existing.userId = session.userId;
-      existing.keys = payload.keys;
+      existing.platform = normalizedPlatform;
+      existing.keys = normalizedKeys;
+      existing.deviceToken = normalizedToken;
     } else {
       db.pushSubscriptions.push({
         id: `push_${crypto.randomUUID().slice(0, 8)}`,
         userId: session.userId,
-        platform: payload.platform || 'web',
-        endpoint: payload.endpoint,
-        keys: payload.keys,
+        platform: normalizedPlatform,
+        endpoint: normalizedEndpoint,
+        keys: normalizedKeys,
+        deviceToken: normalizedToken,
         createdAt: new Date().toISOString(),
       });
     }

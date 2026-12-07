@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { PushNotifications } from '@capacitor/push-notifications';
 import { formatTime } from '@/lib/date';
 import type { Task } from '@/lib/types';
 
@@ -16,6 +18,49 @@ export interface SigmaNotificationOptions extends NotificationOptions {
 
 const ICON = '/icons/icon-192.png';
 const BADGE = '/icons/badge-96.png';
+
+export function isNativeAndroid(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
+}
+
+function mapCapacitorPermission(receive: string | undefined): NotificationPermission {
+  if (receive === 'granted') return 'granted';
+  if (receive === 'denied') return 'denied';
+  return 'default';
+}
+
+export async function resolveNotificationPermission(): Promise<
+  NotificationPermission | 'unsupported'
+> {
+  if (isNativeAndroid()) {
+    try {
+      const status = await PushNotifications.checkPermissions();
+      return mapCapacitorPermission(status.receive);
+    } catch {
+      return 'default';
+    }
+  }
+  return notificationPermission();
+}
+
+export async function requestAppNotificationPermission(): Promise<
+  NotificationPermission | 'unsupported'
+> {
+  if (isNativeAndroid()) {
+    try {
+      const status = await PushNotifications.requestPermissions();
+      return mapCapacitorPermission(status.receive);
+    } catch {
+      return 'denied';
+    }
+  }
+  return requestNotificationPermission();
+}
 
 export function isIOS(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -169,6 +214,7 @@ export async function sendTestNotification(): Promise<boolean> {
 
 /** Registers the service worker in production (and unregisters stale dev SWs). */
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (isNativeAndroid()) return null;
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
 
   if (process.env.NODE_ENV !== 'production') {
